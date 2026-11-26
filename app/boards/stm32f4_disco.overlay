@@ -43,6 +43,12 @@
 	status = "disabled";
 };
 
+/* Mantem M=8 compartilhado com a PLL principal; ajusta a PLLI2S para Fs=16 kHz. */
+&plli2s {
+	mul-n = <256>;
+	div-r = <5>;
+};
+
 /* microfone INMP441: I2S2 mestre-receptor (CK=PB13, WS=PB12, SD=PB15) */
 &i2s2 {
 	pinctrl-0 = <&i2s2_ck_pb13 &i2s2_ws_pb12 &i2s2_sd_pb15>;

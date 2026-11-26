@@ -63,7 +63,7 @@ LOG_MODULE_REGISTER(spectrum, LOG_LEVEL_INF);
  */
 #define I2S_CHANNELS         2
 #define I2S_WORDS_PER_FRAME  4                 /* Lhi, Llo, Rhi, Rlo */
-/* 1 bloco = 512 frames x 4 words x 4 B = 8192 B = 512 amostras = 1 periodo
+/* 1 bloco = 512 frames x 4 words x 4 Blocos = 8192 B = 512 amostras = 1 periodo
  * de ~32 ms; 3 blocos no slab = 24 KiB de RAM e ate ~2 periodos de folga
  * para a aplicacao devolver blocos antes de faltar buffer pro DMA. */
 #define I2S_BLOCK_BYTES      (FFT_SIZE * I2S_WORDS_PER_FRAME * 4)
@@ -71,17 +71,17 @@ LOG_MODULE_REGISTER(spectrum, LOG_LEVEL_INF);
 #define I2S_TIMEOUT_MS       2000
 
 /* ===== Afinador (deteccao de pitch por autocorrelacao) =====
- * Fs REAL: PLLI2S = HSE 8M /8 *271 /2 = 135,5 MHz; o driver arredonda o
- * prescaler p/ 132 -> bit clock 1,02652 MHz -> Fs = /64 = 16039,3 Hz.
- * Usar a Fs nominal (16000) daria um erro sistematico de ~4 cents.
+ * Fs calculada: PLLI2S = HSE 8M /8 *256 /5 = 51,2 MHz; divisor I2S = 50
+ * (I2SDIV=25, ODD=0) -> bit clock 1,024 MHz -> Fs = /64 = 16000 Hz.
+ * A tolerancia do HSE pode causar um pequeno desvio na frequencia real.
  */
-#define FS_ACTUAL_HZ     16039.3f
-#define TUNER_WIN        1024     /* janela = 1024 / 16039,3 Hz = 63,8 ms de
+#define FS_ACTUAL_HZ     16000.0f
+#define TUNER_WIN        1024     /* janela = 1024 / 16000 Hz = 64 ms de
 				   * sinal (>5 periodos do E2: T = 1/82 Hz =
 				   * 12,2 ms). Janela maior (2048) estourava o
 				   * deadline do bloco: ACF media ~43 ms > 32 ms
 				   * (custo O(WIN x LAGS) ~4x o da atual) */
-#define TUNER_LAG_MIN    6        /* teto = Fs/6 = 16039,3/6 = ~2673 Hz; com 12
+#define TUNER_LAG_MIN    6        /* teto = Fs/6 = 16000/6 = ~2667 Hz; com 12
 				   * o teto era 1337 Hz e notas na borda (ex.:
 				   * E6=1318 Hz) caiam uma oitava: o pico real
 				   * ficava fora da busca e o detector pegava o
@@ -107,9 +107,9 @@ static const char *const note_names[12] = {
 };
 
 /* ===== Espectro (FFT real de 512 pontos, CMSIS-DSP) =====
- * Resolucao espectral: df = Fs_real / FFT_SIZE = 16039,3 / 512 = 31,3 Hz/bin.
+ * Resolucao espectral: df = Fs / FFT_SIZE = 16000 / 512 = 31,25 Hz/bin.
  * Bins uteis 1..255 -> de 31 Hz ate Nyquist (Fs/2 = ~8 kHz); o bin k
- * representa f = k * Fs_real / FFT_SIZE.
+ * representa f = k * Fs / FFT_SIZE.
  * Magnitudes em dB mapeadas para barras de 0..63; bandas em progressao
  * geometrica (log) - audio e logaritmico nos dois eixos. */
 #define SPEC_BINS      (FFT_SIZE / 2)
@@ -152,7 +152,7 @@ static struct {
 	bool     i2s_ok;     /* aquisicao I2S ativa */
 	int      i2s_err;    /* codigo de erro se a init do I2S falhar */
 	/* jitter da aquisicao: periodo entre chegadas de bloco (us).
-	 * nominal = FFT_SIZE / Fs_real = 512 / 16039,3 Hz = 31922 us */
+	 * nominal = FFT_SIZE / Fs = 512 / 16000 Hz = 32000 us */
 	uint32_t per_us_last;
 	uint32_t per_us_min;
 	uint32_t per_us_max;
@@ -160,11 +160,9 @@ static struct {
 	uint32_t per_n;
 } rt;
 
-/* Periodo nominal com a Fs REAL do hardware (nao a de projeto):
- *   T = FFT_SIZE / Fs_real = 512 / 16039,3 Hz = 31922 us
- * (vs 32000 us com a Fs nominal de 16 kHz). E contra ESTE valor que o
- * jitter e o deadline sao comparados em `rt jitter`. */
-#define BLOCK_PERIOD_NOM_US 31922U
+/* Periodo nominal: T = FFT_SIZE / Fs = 512 / 16000 Hz = 32000 us.
+ * E contra este valor que o jitter e o deadline sao comparados em `rt jitter`. */
+#define BLOCK_PERIOD_NOM_US 32000U
 
 static void jitter_reset(void)
 {
@@ -514,7 +512,7 @@ static void acq_fft_thread(void *a, void *b, void *c)
 
 		/* tempo de processamento do bloco (recombinacao + FFT + ACF).
 		 * Condicao de escalonabilidade: fft_us_max < BLOCK_PERIOD_NOM_US
-		 * (31922 us); medido ~18,4 ms no pior caso -> 42% de margem */
+		 * (32000 us); medido ~18,4 ms no pior caso -> 42% de margem */
 		rt.fft_us_last = k_cyc_to_us_floor32(k_cycle_get_32() - t0);
 		rt.fft_us_max = MAX(rt.fft_us_max, rt.fft_us_last);
 		rt.frames = ++seq;
@@ -610,7 +608,7 @@ static void display_thread(void *a, void *b, void *c)
 				}
 			}
 		} else if (m == MODE_WAVE) {
-			/* mini-osciloscopio: 256 amostras / 16039,3 Hz = 16 ms
+			/* mini-osciloscopio: 256 amostras / 16000 Hz = 16 ms
 			 * de sinal (2 amostras por coluna de pixel; cobre ~1,3
 			 * periodo do E2 e ~37 do A4), gatilho por cruzamento de
 			 * zero (estabiliza a onda) e ganho vertical automatico
@@ -683,7 +681,7 @@ static int cmd_rt_status(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "sensibilidade=%s", sens_tbl[atomic_get(&sens_idx)].name);
 	shell_print(sh, "modo=%s", mode_name[atomic_get(&disp_mode)]);
 	if (rt.i2s_ok) {
-		shell_print(sh, "I2S=ok  Fs real=%d.%d Hz", (int)FS_ACTUAL_HZ,
+		shell_print(sh, "I2S=ok  Fs calculada=%d.%d Hz", (int)FS_ACTUAL_HZ,
 			    (int)(FS_ACTUAL_HZ * 10) % 10);
 	} else {
 		shell_print(sh, "I2S=OFF (erro=%d)", rt.i2s_err);
